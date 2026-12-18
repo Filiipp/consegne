@@ -218,7 +218,7 @@
       <div class="row">
         <label style="grid-column: span 2;">
           Indirizzo o lat,lng di partenza
-          <input type="text" id="startInput" placeholder="Es. Via Torino 10, Chieri o 45.011,7.822" />
+          <input type="text" id="startInput" list="savedAddressesList" placeholder="Es. Via Torino 10, Chieri o 45.011,7.822" />
         </label>
         <label>
           Orario partenza
@@ -228,7 +228,7 @@
       <div class="row">
         <label>
           Destinazione finale (opzionale)
-          <input type="text" id="endInput" placeholder="Lascia vuoto se coincide con l'ultima tappa" />
+          <input type="text" id="endInput" list="savedAddressesList" placeholder="Lascia vuoto se coincide con l'ultima tappa" />
         </label>
         <label>
           Arrivo finale entro (opzionale)
@@ -264,5 +264,6 @@
 
   <script src="./solver.js"></script>
   <script src="./app.js"></script>
+<datalist id="savedAddressesList"></datalist>
 </body>
 </html>

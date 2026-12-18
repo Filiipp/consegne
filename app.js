@@ -33,8 +33,73 @@
     mapsLinksBox: document.getElementById("mapsLinksBox")
   };
 
+  // ---------------------------------------------------------------------------
+  // Suggerimenti indirizzi (datalist #savedAddressesList deve esistere nell'HTML)
+  // ---------------------------------------------------------------------------
+
+  function collectSavedAddresses() {
+    const suggestions = new Set();
+
+    // 1. Indirizzi già geocodificati e salvati in localStorage
+    const cache = getLocalGeocodeCache();
+    Object.keys(cache).forEach(function (key) {
+      const entry = cache[key];
+      if (entry && entry.formattedAddress) {
+        suggestions.add(entry.formattedAddress);
+      } else if (key) {
+        suggestions.add(key);
+      }
+    });
+
+    // 2. Indirizzi presenti nel modello salvato
+    try {
+      const rawPreset = localStorage.getItem(STORAGE_KEYS.preset);
+      if (rawPreset) {
+        const preset = JSON.parse(rawPreset);
+        if (preset.start && String(preset.start).trim()) {
+          suggestions.add(String(preset.start).trim());
+        }
+        if (preset.end && String(preset.end).trim()) {
+          suggestions.add(String(preset.end).trim());
+        }
+        if (Array.isArray(preset.stops)) {
+          preset.stops.forEach(function (st) {
+            if (st && st.address && String(st.address).trim()) {
+              suggestions.add(String(st.address).trim());
+            }
+          });
+        }
+      }
+    } catch (_) {
+      // Ignora errori di parsing sul modello
+    }
+
+    return Array.from(suggestions);
+  }
+
+  function refreshAddressSuggestions() {
+    const listEl = document.getElementById("savedAddressesList");
+    if (!listEl) return;
+
+    const addresses = collectSavedAddresses();
+    listEl.innerHTML = addresses
+      .map(function (addr) {
+        return '<option value="' + escapeHtml(addr) + '"></option>';
+      })
+      .join("");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Init & eventi
+  // ---------------------------------------------------------------------------
+
   function init() {
     loadSettingsIntoForm();
+
+    els.startInput.setAttribute("list", "savedAddressesList");
+    els.endInput.setAttribute("list", "savedAddressesList");
+    refreshAddressSuggestions();
+
     registerServiceWorker();
     bindEvents();
 
@@ -63,6 +128,7 @@
 
     els.btnSavePreset.addEventListener("click", function () {
       savePreset();
+      refreshAddressSuggestions();
       setStatus("Modello di tappe salvato in locale.");
     });
 
@@ -89,11 +155,15 @@
     if (s.token) els.cfgToken.value = s.token;
   }
 
+  // ---------------------------------------------------------------------------
+  // Gestione tappe
+  // ---------------------------------------------------------------------------
+
   function addStop(initial) {
     const id = "stop_" + (stopCounter++);
     stopsState.push({
       id: id,
-      name: initial.name || "Tappa " + stopsState.length,
+      name: initial.name || "Tappa " + (stopsState.length + 1),
       address: initial.address || "",
       dwellMin: initial.dwellMin !== undefined && initial.dwellMin !== null ? String(initial.dwellMin) : "",
       minArrivalTime: initial.minArrivalTime || "",
@@ -143,6 +213,7 @@
       const addrLbl = createField("Indirizzo o lat,lng", "text", stop.address, "Es. Corso Francia 100, Torino", function (val) {
         stop.address = val;
       });
+      addrLbl.querySelector("input").setAttribute("list", "savedAddressesList");
 
       row1.appendChild(nameLbl);
       row1.appendChild(addrLbl);
@@ -219,6 +290,10 @@
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Modello (preset)
+  // ---------------------------------------------------------------------------
+
   function savePreset() {
     const payload = {
       start: els.startInput.value,
@@ -238,10 +313,13 @@
       if (typeof data.start === "string") els.startInput.value = data.start;
       if (typeof data.departureTime === "string") els.departureTimeInput.value = data.departureTime;
       if (typeof data.end === "string") els.endInput.value = data.end;
-      if (typeof data.endMaxTime === "string") els.endMaxTimeInput.value = data.endMaxTimeInput;
+      if (typeof data.endMaxTime === "string") els.endMaxTimeInput.value = data.endMaxTime;
       if (Array.isArray(data.stops) && data.stops.length > 0) {
         stopsState = data.stops;
-        stopCounter = stopsState.length + 10;
+        stopCounter = stopsState.reduce(function (m, s) {
+          const n = parseInt(String(s.id).replace("stop_", ""), 10);
+          return Number.isNaN(n) ? m : Math.max(m, n);
+        }, 0) + 1;
         renderStops();
       }
       if (!silent) setStatus("Modello caricato.");
@@ -250,6 +328,10 @@
       return false;
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Backend e geocodifica
+  // ---------------------------------------------------------------------------
 
   async function postBackend(url, payload) {
     const res = await fetch(url, {
@@ -294,6 +376,7 @@
   function saveLocalGeocodeCache(cacheObj) {
     try {
       localStorage.setItem(STORAGE_KEYS.geocodeCache, JSON.stringify(cacheObj));
+      refreshAddressSuggestions();
     } catch (_) {
       // Ignora errori di quota localStorage
     }
@@ -335,6 +418,11 @@
     }
 
     localCache[normKey] = resp.location;
+    // Salva anche con la chiave dell'indirizzo formattato, così il suggerimento
+    // selezionato dall'utente trova la cache e non rifà una geocodifica a pagamento.
+    if (resp.location.formattedAddress) {
+      localCache[String(resp.location.formattedAddress).trim().toLowerCase()] = resp.location;
+    }
     saveLocalGeocodeCache(localCache);
 
     return {
@@ -343,6 +431,10 @@
       lng: resp.location.lng
     };
   }
+
+  // ---------------------------------------------------------------------------
+  // Utilità orari
+  // ---------------------------------------------------------------------------
 
   function hhmmToSec(hhmm) {
     if (!hhmm || typeof hhmm !== "string" || !hhmm.trim()) return null;
@@ -370,6 +462,10 @@
     }
     return target.toISOString();
   }
+
+  // ---------------------------------------------------------------------------
+  // Calcolo percorso
+  // ---------------------------------------------------------------------------
 
   async function handleSolveClick() {
     const settings = getSettings();
