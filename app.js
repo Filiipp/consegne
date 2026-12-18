@@ -3,7 +3,7 @@
 
   const STORAGE_KEYS = {
     settings: "consegne_pwa_settings_v1",
-    preset: "consegne_pwa_preset_v1",
+    preset: "consegne_pwa_preset_v2",
     geocodeCache: "consegne_pwa_geocache_v1"
   };
 
@@ -19,7 +19,6 @@
     cfgToken: document.getElementById("cfgToken"),
     startInput: document.getElementById("startInput"),
     departureTimeInput: document.getElementById("departureTimeInput"),
-    startDwellInput: document.getElementById("startDwellInput"),
     endInput: document.getElementById("endInput"),
     endMaxTimeInput: document.getElementById("endMaxTimeInput"),
     stopsContainer: document.getElementById("stopsContainer"),
@@ -96,7 +95,8 @@
       id: id,
       name: initial.name || "Tappa " + stopsState.length,
       address: initial.address || "",
-      dwellMin: typeof initial.dwellMin === "number" ? initial.dwellMin : 10,
+      dwellMin: initial.dwellMin !== undefined && initial.dwellMin !== null ? String(initial.dwellMin) : "",
+      minArrivalTime: initial.minArrivalTime || "",
       maxArrivalTime: initial.maxArrivalTime || "",
       beforeId: initial.beforeId || ""
     });
@@ -150,17 +150,21 @@
       const row2 = document.createElement("div");
       row2.className = "row";
 
-      const dwellLbl = createField("Sosta (min)", "number", String(stop.dwellMin), "10", function (val) {
-        stop.dwellMin = Math.max(0, Number(val) || 0);
+      const dwellLbl = createField("Sosta (min, opz.)", "number", stop.dwellMin, "0", function (val) {
+        stop.dwellMin = val;
       });
       dwellLbl.querySelector("input").min = "0";
 
-      const maxLbl = createField("Entro le", "time", stop.maxArrivalTime, "", function (val) {
+      const minLbl = createField("Dopo le (opz.)", "time", stop.minArrivalTime, "", function (val) {
+        stop.minArrivalTime = val;
+      });
+
+      const maxLbl = createField("Entro le (opz.)", "time", stop.maxArrivalTime, "", function (val) {
         stop.maxArrivalTime = val;
       });
 
       const beforeWrap = document.createElement("label");
-      beforeWrap.textContent = "Deve venire prima di...";
+      beforeWrap.textContent = "Deve venire prima di... (opz.)";
       const select = document.createElement("select");
       select.dataset.stopId = stop.id;
       select.addEventListener("change", function (e) {
@@ -169,6 +173,7 @@
       beforeWrap.appendChild(select);
 
       row2.appendChild(dwellLbl);
+      row2.appendChild(minLbl);
       row2.appendChild(maxLbl);
       row2.appendChild(beforeWrap);
 
@@ -218,7 +223,6 @@
     const payload = {
       start: els.startInput.value,
       departureTime: els.departureTimeInput.value,
-      startDwellMin: Number(els.startDwellInput.value) || 0,
       end: els.endInput.value,
       endMaxTime: els.endMaxTimeInput.value,
       stops: stopsState
@@ -233,7 +237,6 @@
       const data = JSON.parse(raw);
       if (typeof data.start === "string") els.startInput.value = data.start;
       if (typeof data.departureTime === "string") els.departureTimeInput.value = data.departureTime;
-      if (typeof data.startDwellMin === "number") els.startDwellInput.value = String(data.startDwellMin);
       if (typeof data.end === "string") els.endInput.value = data.end;
       if (typeof data.endMaxTime === "string") els.endMaxTimeInput.value = data.endMaxTimeInput;
       if (Array.isArray(data.stops) && data.stops.length > 0) {
@@ -248,9 +251,6 @@
     }
   }
 
-  /**
-   * Invia una POST JSON con Content-Type: text/plain per evitare il preflight CORS su Apps Script.
-   */
   async function postBackend(url, payload) {
     const res = await fetch(url, {
       method: "POST",
@@ -345,13 +345,19 @@
   }
 
   function hhmmToSec(hhmm) {
-    if (!hhmm || typeof hhmm !== "string") return null;
-    const parts = hhmm.split(":");
+    if (!hhmm || typeof hhmm !== "string" || !hhmm.trim()) return null;
+    const parts = hhmm.trim().split(":");
     if (parts.length !== 2) return null;
     const h = Number(parts[0]);
     const m = Number(parts[1]);
     if (Number.isNaN(h) || Number.isNaN(m)) return null;
     return h * 3600 + m * 60;
+  }
+
+  function parseOptionalDwellSec(rawVal) {
+    if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") return 0;
+    const num = Number(rawVal);
+    return Number.isNaN(num) ? 0 : Math.max(0, num) * 60;
   }
 
   function buildDepartureIso(hhmm) {
@@ -396,7 +402,8 @@
           name: loc.name,
           lat: loc.lat,
           lng: loc.lng,
-          dwellSec: (Number(s.dwellMin) || 0) * 60,
+          dwellSec: parseOptionalDwellSec(s.dwellMin),
+          minArrivalSec: hhmmToSec(s.minArrivalTime),
           maxArrivalSec: hhmmToSec(s.maxArrivalTime),
           beforeId: s.beforeId || ""
         });
@@ -411,16 +418,13 @@
           name: eLoc.name,
           lat: eLoc.lat,
           lng: eLoc.lng,
-          dwellSec: 0,
           maxArrivalSec: hhmmToSec(els.endMaxTimeInput.value)
         };
       }
 
-      // Costruisce array unificato per la matrice N x N: [start, ...stops, (end)]
       const matrixNodes = [{ lat: startLoc.lat, lng: startLoc.lng }];
       const startNode = Object.assign({}, startLoc, {
         id: "__start__",
-        dwellSec: (Number(els.startDwellInput.value) || 0) * 60,
         matrixIndex: 0
       });
 
@@ -498,13 +502,18 @@
         }
       }
 
+      let waitText = "";
+      if (typeof it.waitedSec === "number" && it.waitedSec > 0) {
+        waitText = " | Attesa: " + fmtDur(it.waitedSec) + " (inizio sosta " + fmtTime(it.arrivalSec + it.waitedSec) + ")";
+      }
+
       const legText = idx === 0
         ? "Partenza"
         : "Tratta: " + fmtDur(it.legDurationSec || 0) + " (" + (((it.legDistanceMeters || 0) / 1000).toFixed(1)) + " km)";
 
       div.innerHTML =
         "<strong>" + (idx + 1) + ". " + escapeHtml(it.name) + "</strong><br>" +
-        "<span class='muted'>Arrivo: <strong>" + fmtTime(it.arrivalSec) + "</strong> | " + legText + slackText + "</span>";
+        "<span class='muted'>Arrivo: <strong>" + fmtTime(it.arrivalSec) + "</strong> | " + legText + waitText + slackText + "</span>";
 
       els.resultSteps.appendChild(div);
     });
