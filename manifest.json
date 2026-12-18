@@ -1,20 +1,20 @@
 {
-  "name": "Ottimizzatore Percorsi",
-  "short_name": "Percorsi",
+  "name": "Ottimizzatore consegne",
+  "short_name": "consegne",
   "description": "PWA per pianificare tappe con vincoli di orario e precedenza.",
-  "start_url": "/percorsi/",
-  "scope": "/percorsi/",
+  "start_url": "/consegne/",
+  "scope": "/consegne/",
   "display": "standalone",
   "background_color": "#05010e",
   "theme_color": "#0d0b18",
   "icons": [
     {
-      "src": "/percorsi/icon-192.png",
+      "src": "/consegne/icon-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/percorsi/icon-512.png",
+      "src": "/consegne/icon-512.png",
       "sizes": "512x512",
       "type": "image/png"
     }

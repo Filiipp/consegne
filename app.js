@@ -2,9 +2,9 @@
   "use strict";
 
   const STORAGE_KEYS = {
-    settings: "percorsi_pwa_settings_v1",
-    preset: "percorsi_pwa_preset_v1",
-    geocodeCache: "percorsi_pwa_geocache_v1"
+    settings: "consegne_pwa_settings_v1",
+    preset: "consegne_pwa_preset_v1",
+    geocodeCache: "consegne_pwa_geocache_v1"
   };
 
   let stopsState = [];

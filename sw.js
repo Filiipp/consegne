@@ -1,12 +1,12 @@
-const CACHE_NAME = "percorsi-pwa-v1";
+const CACHE_NAME = "consegne-pwa-v1";
 const ASSETS_TO_CACHE = [
-  "/percorsi/",
-  "/percorsi/index.html",
-  "/percorsi/app.js",
-  "/percorsi/solver.js",
-  "/percorsi/manifest.json",
-  "/percorsi/icon-192.png",
-  "/percorsi/icon-512.png"
+  "/consegne/",
+  "/consegne/index.html",
+  "/consegne/app.js",
+  "/consegne/solver.js",
+  "/consegne/manifest.json",
+  "/consegne/icon-192.png",
+  "/consegne/icon-512.png"
 ];
 
 self.addEventListener("install", function (event) {
