@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0d0b18" />
+  <title>Ottimizzatore Percorsi</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <style>
+    :root {
+      --bg: #05010e;
+      --surface: #0d0b18;
+      --surface-2: #161329;
+      --accent: #00e5ff;
+      --accent-soft: rgba(0, 229, 255, 0.14);
+      --text: #f3f1fa;
+      --muted: #a39ec2;
+      --ok: #2ee59d;
+      --warn: #ffb020;
+      --err: #ff5c77;
+      --border: #282346;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .app {
+      max-width: 760px;
+      margin: 0 auto 48px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    h1 {
+      font-size: 1.35rem;
+      margin: 0;
+      color: var(--accent);
+    }
+
+    h2 {
+      font-size: 1rem;
+      margin: 0 0 10px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    input, select, button {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 10px;
+    }
+
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #05010e;
+      border-color: var(--accent);
+    }
+
+    button.primary:hover { filter: brightness(1.06); }
+
+    button.secondary {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    button.danger {
+      background: rgba(255, 92, 119, 0.14);
+      border-color: var(--err);
+      color: var(--err);
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .stop-item {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+
+    .stop-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      gap: 8px;
+    }
+
+    .badge {
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent);
+    }
+
+    .status-bar {
+      font-size: 0.88rem;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border-left: 4px solid var(--accent);
+      margin-bottom: 14px;
+      white-space: pre-line;
+    }
+
+    .diag-list {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      color: var(--warn);
+    }
+
+    .result-step {
+      border-left: 3px solid var(--ok);
+      padding: 8px 12px;
+      background: var(--surface-2);
+      border-radius: 8px;
+      margin-bottom: 8px;
+    }
+
+    .result-step.late {
+      border-left-color: var(--err);
+    }
+
+    .muted { color: var(--muted); font-size: 0.84rem; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Percorsi PWA</h1>
+      <button type="button" id="btnToggleSettings" class="secondary">Impostazioni</button>
+    </header>
+
+    <div id="statusBox" class="status-bar">Pronto. Configura URL /exec e token in Impostazioni se non l'hai già fatto.</div>
+
+    <!-- Pannello Impostazioni -->
+    <section id="settingsPanel" class="card hidden">
+      <h2>Impostazioni Backend (localStorage)</h2>
+      <div class="row">
+        <label style="grid-column: 1 / -1;">
+          URL Web App Apps Script (/exec)
+          <input type="url" id="cfgUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+        </label>
+        <label>
+          Token di accesso (TOKEN_ACCESSO)
+          <input type="password" id="cfgToken" placeholder="Inserisci il token" />
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" id="btnSaveSettings" class="primary">Salva impostazioni</button>
+      </div>
+    </section>
+
+    <!-- Partenza, Destinazione e Orario -->
+    <section class="card">
+      <h2>Partenza, Orario e Arrivo Finale</h2>
+      <div class="row">
+        <label>
+          Indirizzo o lat,lng di partenza
+          <input type="text" id="startInput" placeholder="Es. Via Torino 10, Chieri o 45.011,7.822" />
+        </label>
+        <label>
+          Orario partenza
+          <input type="time" id="departureTimeInput" value="08:30" />
+        </label>
+        <label>
+          Sosta partenza (min)
+          <input type="number" id="startDwellInput" min="0" value="0" />
+        </label>
+      </div>
+      <div class="row">
+        <label>
+          Destinazione finale (opzionale)
+          <input type="text" id="endInput" placeholder="Lascia vuoto se coincide con l'ultima tappa" />
+        </label>
+        <label>
+          Arrivo finale entro (opzionale)
+          <input type="time" id="endMaxTimeInput" />
+        </label>
+      </div>
+    </section>
+
+    <!-- Elenco Tappe -->
+    <section class="card">
+      <div class="stop-header">
+        <h2 style="margin:0;">Tappe intermedie</h2>
+        <button type="button" id="btnAddStop" class="secondary">+ Aggiungi tappa</button>
+      </div>
+      <p class="muted">Puoi inserire un indirizzo (verrà geocodificato e messo in cache) oppure coordinate <code>lat,lng</code>.</p>
+      <div id="stopsContainer"></div>
+      <div class="actions">
+        <button type="button" id="btnSavePreset" class="secondary">Salva modello tappe</button>
+        <button type="button" id="btnLoadPreset" class="secondary">Carica modello</button>
+        <button type="button" id="btnSolve" class="primary" style="flex:1;">Calcola percorso ottimale</button>
+      </div>
+    </section>
+
+    <!-- Risultati -->
+    <section id="resultSection" class="card hidden">
+      <h2>Risultato</h2>
+      <div id="resultSummary" class="muted" style="margin-bottom:10px;"></div>
+      <div id="diagnosticsBox" class="hidden"></div>
+      <div id="resultSteps"></div>
+      <div id="mapsLinksBox" class="actions"></div>
+    </section>
+  </div>
+
+  <script src="./solver.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
