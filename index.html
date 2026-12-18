@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0d0b18" />
-  <title>Ottimizzatore consegne</title>
+  <title>Ottimizzatore Percorsi</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <style>
@@ -68,7 +68,7 @@
 
     .row {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
       gap: 10px;
       margin-bottom: 10px;
     }
@@ -188,7 +188,7 @@
 <body>
   <div class="app">
     <header>
-      <h1>consegne PWA</h1>
+      <h1>Percorsi PWA</h1>
       <button type="button" id="btnToggleSettings" class="secondary">Impostazioni</button>
     </header>
 
@@ -216,17 +216,13 @@
     <section class="card">
       <h2>Partenza, Orario e Arrivo Finale</h2>
       <div class="row">
-        <label>
+        <label style="grid-column: span 2;">
           Indirizzo o lat,lng di partenza
           <input type="text" id="startInput" placeholder="Es. Via Torino 10, Chieri o 45.011,7.822" />
         </label>
         <label>
           Orario partenza
           <input type="time" id="departureTimeInput" value="08:30" />
-        </label>
-        <label>
-          Sosta partenza (min)
-          <input type="number" id="startDwellInput" min="0" value="0" />
         </label>
       </div>
       <div class="row">
@@ -247,7 +243,7 @@
         <h2 style="margin:0;">Tappe intermedie</h2>
         <button type="button" id="btnAddStop" class="secondary">+ Aggiungi tappa</button>
       </div>
-      <p class="muted">Puoi inserire un indirizzo (verrà geocodificato e messo in cache) oppure coordinate <code>lat,lng</code>.</p>
+      <p class="muted">Inserisci un indirizzo o <code>lat,lng</code>. Sosta, "Dopo le", "Entro le" e precedenze sono opzionali.</p>
       <div id="stopsContainer"></div>
       <div class="actions">
         <button type="button" id="btnSavePreset" class="secondary">Salva modello tappe</button>
