@@ -1,22 +1,9 @@
 (function (global) {
   "use strict";
 
-  const EXACT_INTERMEDIATE_LIMIT = 9; // Soglia tappe intermedie per ricerca esatta con potatura
+  const EXACT_INTERMEDIATE_LIMIT = 9;
   const TWO_OPT_ITERATIONS = 250;
 
-  /**
-   * Risolve il percorso da `start` passando per `stops` fino a `end` (opzionale).
-   *
-   * @param {Object} params
-   * @param {Object} params.start - { id, name, lat, lng, dwellSec? }
-   * @param {Object|null} params.end - { id, name, lat, lng, dwellSec?, maxArrivalSec? } o null
-   * @param {Array<Object>} params.stops - [{ id, name, lat, lng, dwellSec, maxArrivalSec, beforeId }]
-   *   Nota: ogni stop ha un indice `matrixIndex` nella matrice `matrix.durations` (0 = start, 1..k = stops, k+1 = end se presente).
-   * @param {Object} params.matrix - { durations: number[][], distances: number[][] } (secondi e metri)
-   * @param {number} params.departureSec - secondi dalla mezzanotte locale (es. 8:30 -> 30600)
-   * @param {number} [params.exactLimit=9] - numero max di tappe intermedie per ricerca esatta
-   * @returns {Object} esito, sequenza, orari, margini, diagnosi e link Google Maps
-   */
   function solveRoute(params) {
     const start = params.start;
     const end = params.end || null;
@@ -34,14 +21,12 @@
     }
 
     const indexById = new Map();
-    indexById.set(start.id, 0);
-    stops.forEach(function (s, idx) {
-      indexById.set(s.id, idx);
+    stops.forEach(function (s) {
+      indexById.set(s.id, s);
     });
 
     const predecessorMap = buildPredecessorMap(stops, indexById);
 
-    // 1. Controllo preventivo su vincoli strutturalmente impossibili
     const staticIssues = detectStaticIncompatibilities(start, end, stops, durations, departureSec, predecessorMap);
     if (staticIssues.length > 0) {
       const fallback = buildBestEffortSchedule(start, end, stops, durations, distances, departureSec, predecessorMap);
@@ -56,7 +41,6 @@
       };
     }
 
-    // 2. Scelta algoritmo: esatto con potatura vs inserimento + 2-opt
     let bestSolution = null;
     let methodUsed = "";
 
@@ -68,7 +52,6 @@
       bestSolution = solveInsertionAndTwoOpt(start, end, stops, durations, distances, departureSec, predecessorMap);
     }
 
-    // 3. Se nessun ordine rispetta i vincoli dinamici (tempi/precedenze), genera diagnosi mirata
     if (!bestSolution) {
       const bestAttempt = findLeastViolatingOrder(start, end, stops, durations, distances, departureSec, predecessorMap);
       const diagnostics = diagnoseOrderViolations(bestAttempt.orderedStops, start, end, durations, departureSec, predecessorMap);
@@ -77,7 +60,7 @@
         feasible: false,
         method: methodUsed + " (vincoli non soddisfatti)",
         diagnostics: diagnostics.length ? diagnostics : [
-          "Nessuna sequenza rispetta simultaneamente orari massimi di arrivo e vincoli di precedenza."
+          "Nessuna sequenza rispetta simultaneamente orari minimi/massimi e vincoli di precedenza."
         ],
         totalDurationSec: bestAttempt.totalDurationSec,
         totalDistanceMeters: bestAttempt.totalDistanceMeters,
@@ -97,63 +80,68 @@
     };
   }
 
-  /**
-   * Mappa stopId -> array di stopId che devono venire PRIMA di stopId.
-   * Se A ha `beforeId: B`, allora B deve venire prima di A (B -> A).
-   */
-  function buildPredecessorMap(stops, indexById) {
+  function hasValidNumber(val) {
+    return typeof val === "number" && !Number.isNaN(val);
+  }
+
+  function buildPredecessorMap(stops, stopById) {
     const preds = new Map();
     stops.forEach(function (s) {
       preds.set(s.id, []);
     });
     stops.forEach(function (s) {
-      if (s.beforeId && indexById.has(s.beforeId) && s.beforeId !== s.id) {
+      if (s.beforeId && stopById.has(s.beforeId) && s.beforeId !== s.id) {
         preds.get(s.id).push(s.beforeId);
       }
     });
     return preds;
   }
 
-  /**
-   * Verifica vincoli statici: cicli di precedenza, archi mancanti o ritardi già certi da `start`.
-   */
   function detectStaticIncompatibilities(start, end, stops, durations, departureSec, predecessorMap) {
     const issues = [];
 
-    // Controllo cicli nelle precedenze
     const cycle = findPrecedenceCycle(stops, predecessorMap);
     if (cycle) {
       issues.push("Ciclo nei vincoli di precedenza: " + cycle.join(" -> "));
     }
 
-    // Controllo raggiungibilità e orario massimo già dal punto di partenza
-    const startDwell = Number(start.dwellSec) || 0;
-    const readyAtStart = departureSec + startDwell;
-
     stops.forEach(function (s) {
+      const label = s.name || s.id;
+      const hasMin = hasValidNumber(s.minArrivalSec);
+      const hasMax = hasValidNumber(s.maxArrivalSec);
+
+      if (hasMin && hasMax && s.minArrivalSec > s.maxArrivalSec) {
+        issues.push(
+          "Finestra oraria impossibile su '" + label + "': 'dopo le' (" +
+          formatSecToHHMM(s.minArrivalSec) + ") è successiva a 'entro le' (" +
+          formatSecToHHMM(s.maxArrivalSec) + ")."
+        );
+      }
+
       const travelSec = getTravelSec(durations, start.matrixIndex, s.matrixIndex);
       if (travelSec === null) {
-        issues.push("Nessun percorso stradale trovato dalla partenza a '" + (s.name || s.id) + "'.");
+        issues.push("Nessun percorso stradale trovato dalla partenza a '" + label + "'.");
         return;
       }
-      if (typeof s.maxArrivalSec === "number" && !Number.isNaN(s.maxArrivalSec)) {
-        const earliestDirectArrival = readyAtStart + travelSec;
+
+      if (hasMax) {
+        const earliestDirectArrival = departureSec + travelSec;
         if (earliestDirectArrival > s.maxArrivalSec) {
           issues.push(
-            "Tappa '" + (s.name || s.id) + "' non raggiungibile in tempo anche partendo subito: " +
-            "arrivo minimo " + formatSecToHHMM(earliestDirectArrival) +
-            ", limite " + formatSecToHHMM(s.maxArrivalSec) + "."
+            "Tappa '" + label + "' non raggiungibile entro " + formatSecToHHMM(s.maxArrivalSec) +
+            " anche partendo subito (arrivo minimo diretto " + formatSecToHHMM(earliestDirectArrival) + ")."
           );
         }
       }
     });
 
     if (end) {
+      const endLabel = end.name || "Arrivo";
       const endTravelFromStart = getTravelSec(durations, start.matrixIndex, end.matrixIndex);
       if (endTravelFromStart === null) {
-        issues.push("Nessun percorso stradale trovato dalla partenza alla destinazione finale '" + (end.name || "Arrivo") + "'.");
-      } else if (typeof end.maxArrivalSec === "number" && !Number.isNaN(end.maxArrivalSec)) {
-        const earliestEnd = readyAtStart + endTravelFromStart;
+        issues.push("Nessun percorso stradale trovato dalla partenza alla destinazione finale '" + endLabel + "'.");
+      } else if (hasValidNumber(end.maxArrivalSec)) {
+        const earliestEnd = departureSec + endTravelFromStart;
         if (earliestEnd > end.maxArrivalSec) {
           issues.push(
             "Destinazione finale non raggiungibile entro " + formatSecToHHMM(end.maxArrivalSec) +
@@ -205,9 +193,6 @@
     return null;
   }
 
-  /**
-   * Ricerca esaustiva con potatura (branch-and-bound) sull'ordine delle tappe intermedie.
-   */
   function solveExactBranchAndBound(start, end, stops, durations, distances, departureSec, predecessorMap) {
     const n = stops.length;
     const used = new Array(n).fill(false);
@@ -217,11 +202,7 @@
     let bestOrder = null;
     let bestTravelSec = Infinity;
 
-    const startDwell = Number(start.dwellSec) || 0;
-    const initialDepartSec = departureSec + startDwell;
-
     function backtrack(currMatrixIdx, currTimeSec, accTravelSec) {
-      // Potatura sul costo parziale di viaggio
       if (accTravelSec >= bestTravelSec) {
         return;
       }
@@ -235,7 +216,7 @@
           if (legToEnd === null) return;
           finalTime += legToEnd;
           totalTravel += legToEnd;
-          if (typeof end.maxArrivalSec === "number" && !Number.isNaN(end.maxArrivalSec) && finalTime > end.maxArrivalSec) {
+          if (hasValidNumber(end.maxArrivalSec) && finalTime > end.maxArrivalSec) {
             return;
           }
         }
@@ -251,7 +232,6 @@
         if (used[i]) continue;
         const candidate = stops[i];
 
-        // 1. Verifica precedenze: tutti i predecessori devono essere già visitati
         const reqs = predecessorMap.get(candidate.id) || [];
         let prereqsOk = true;
         for (let r = 0; r < reqs.length; r++) {
@@ -262,22 +242,26 @@
         }
         if (!prereqsOk) continue;
 
-        // 2. Verifica arco e finestra oraria massima
         const legSec = getTravelSec(durations, currMatrixIdx, candidate.matrixIndex);
         if (legSec === null) continue;
 
         const nextTravel = accTravelSec + legSec;
         if (nextTravel >= bestTravelSec) continue;
 
-        const arrivalSec = currTimeSec + legSec;
-        if (typeof candidate.maxArrivalSec === "number" && !Number.isNaN(candidate.maxArrivalSec)) {
-          if (arrivalSec > candidate.maxArrivalSec) continue;
+        const rawArrivalSec = currTimeSec + legSec;
+        if (hasValidNumber(candidate.maxArrivalSec) && rawArrivalSec > candidate.maxArrivalSec) {
+          continue;
         }
 
-        // 3. Se c'è una destinazione finale con vincolo orario, verifica che resti tempo per arrivarci
-        const dwellSec = Number(candidate.dwellSec) || 0;
-        const departCandidateSec = arrivalSec + dwellSec;
-        if (end && typeof end.maxArrivalSec === "number" && !Number.isNaN(end.maxArrivalSec)) {
+        // Se la tappa ha un vincolo "dopo le" (minArrivalSec) e arriviamo prima, attendiamo fino a minArrivalSec
+        const effectiveStartWorkSec = hasValidNumber(candidate.minArrivalSec)
+          ? Math.max(rawArrivalSec, candidate.minArrivalSec)
+          : rawArrivalSec;
+
+        const dwellSec = hasValidNumber(candidate.dwellSec) ? Math.max(0, candidate.dwellSec) : 0;
+        const departCandidateSec = effectiveStartWorkSec + dwellSec;
+
+        if (end && hasValidNumber(end.maxArrivalSec)) {
           const legEnd = getTravelSec(durations, candidate.matrixIndex, end.matrixIndex);
           if (legEnd === null || departCandidateSec + legEnd > end.maxArrivalSec) {
             continue;
@@ -296,21 +280,20 @@
       }
     }
 
-    backtrack(start.matrixIndex, initialDepartSec, 0);
+    backtrack(start.matrixIndex, departureSec, 0);
 
     if (!bestOrder) return null;
     return evaluateSchedule(start, end, bestOrder, durations, distances, departureSec);
   }
 
-  /**
-   * Euristica di inserimento migliore + 2-opt per insiemi più grandi di tappe.
-   */
   function solveInsertionAndTwoOpt(start, end, stops, durations, distances, departureSec, predecessorMap) {
-    // Ordina inizialmente per scadenza più stretta, poi per vincoli di precedenza
     const remaining = stops.slice().sort(function (a, b) {
-      const deadlineA = typeof a.maxArrivalSec === "number" ? a.maxArrivalSec : Infinity;
-      const deadlineB = typeof b.maxArrivalSec === "number" ? b.maxArrivalSec : Infinity;
-      return deadlineA - deadlineB;
+      const minA = hasValidNumber(a.minArrivalSec) ? a.minArrivalSec : -Infinity;
+      const minB = hasValidNumber(b.minArrivalSec) ? b.minArrivalSec : -Infinity;
+      if (minA !== minB) return minA - minB;
+      const maxA = hasValidNumber(a.maxArrivalSec) ? a.maxArrivalSec : Infinity;
+      const maxB = hasValidNumber(b.maxArrivalSec) ? b.maxArrivalSec : Infinity;
+      return maxA - maxB;
     });
 
     let route = [];
@@ -324,19 +307,16 @@
       for (let i = 0; i < remaining.length; i++) {
         const cand = remaining[i];
 
-        // Verifica che i predecessori di `cand` siano già in `route`
         const preds = predecessorMap.get(cand.id) || [];
         const allPredsPlaced = preds.every(function (pid) {
           return placedIds.has(pid) || !predecessorMap.has(pid);
         });
         if (!allPredsPlaced) continue;
 
-        // Determina la posizione minima consentita dai predecessori già presenti
         let minPos = 0;
         for (let p = 0; p < route.length; p++) {
           const placedPreds = predecessorMap.get(route[p].id) || [];
           if (placedPreds.indexOf(cand.id) !== -1) {
-            // `cand` deve venire prima di route[p]
             minPos = Math.min(minPos, p);
           }
         }
@@ -363,7 +343,6 @@
       placedIds.add(chosen.id);
     }
 
-    // Miglioramento locale 2-opt preservando fattibilità e precedenze
     let currentEval = evaluateSchedule(start, end, route, durations, distances, departureSec);
     if (!currentEval.isFeasible) return null;
 
@@ -389,11 +368,8 @@
     return currentEval;
   }
 
-  /**
-   * Calcola orari di arrivo/partenza, margini e verifica se tutti i vincoli sono rispettati.
-   */
   function evaluateSchedule(start, end, orderedStops, durations, distances, departureSec) {
-    let currTime = departureSec + (Number(start.dwellSec) || 0);
+    let currTime = departureSec;
     let prevMatrixIdx = start.matrixIndex;
     let totalDurationSec = 0;
     let totalDistanceMeters = 0;
@@ -411,7 +387,9 @@
       legDurationSec: 0,
       legDistanceMeters: 0,
       arrivalSec: departureSec,
-      departureSec: currTime,
+      waitedSec: 0,
+      departureSec: departureSec,
+      minArrivalSec: null,
       maxArrivalSec: null,
       slackSec: null,
       onTime: true
@@ -420,18 +398,12 @@
     for (let i = 0; i < orderedStops.length; i++) {
       const stop = orderedStops[i];
 
-      // Precedenza
-      const preds = [];
-      if (stop.beforeId) {
-        // `stop` deve venire prima di `stop.beforeId`: verifica che `stop.beforeId` non sia già stato visitato
-        if (visitedSoFar.has(stop.beforeId)) {
-          isFeasible = false;
-        }
+      if (stop.beforeId && visitedSoFar.has(stop.beforeId)) {
+        isFeasible = false;
       }
       orderedStops.forEach(function (other) {
         if (other.beforeId === stop.id && !visitedSoFar.has(other.id)) {
           isFeasible = false;
-          preds.push(other.id);
         }
       });
 
@@ -449,8 +421,10 @@
           legDurationSec: null,
           legDistanceMeters: null,
           arrivalSec: null,
+          waitedSec: 0,
           departureSec: null,
-          maxArrivalSec: typeof stop.maxArrivalSec === "number" ? stop.maxArrivalSec : null,
+          minArrivalSec: hasValidNumber(stop.minArrivalSec) ? stop.minArrivalSec : null,
+          maxArrivalSec: hasValidNumber(stop.maxArrivalSec) ? stop.maxArrivalSec : null,
           slackSec: null,
           onTime: false,
           unreachable: true
@@ -459,15 +433,23 @@
       }
 
       const arrivalSec = currTime + legSec;
-      const dwellSec = Number(stop.dwellSec) || 0;
-      const departStopSec = arrivalSec + dwellSec;
+      let waitedSec = 0;
+      let startServiceSec = arrivalSec;
+
+      if (hasValidNumber(stop.minArrivalSec) && arrivalSec < stop.minArrivalSec) {
+        waitedSec = stop.minArrivalSec - arrivalSec;
+        startServiceSec = stop.minArrivalSec;
+      }
+
+      const dwellSec = hasValidNumber(stop.dwellSec) ? Math.max(0, stop.dwellSec) : 0;
+      const departStopSec = startServiceSec + dwellSec;
 
       totalDurationSec += legSec;
       totalDistanceMeters += legDist;
 
       let slackSec = null;
       let onTime = true;
-      if (typeof stop.maxArrivalSec === "number" && !Number.isNaN(stop.maxArrivalSec)) {
+      if (hasValidNumber(stop.maxArrivalSec)) {
         slackSec = stop.maxArrivalSec - arrivalSec;
         if (arrivalSec > stop.maxArrivalSec) {
           onTime = false;
@@ -484,8 +466,10 @@
         legDurationSec: legSec,
         legDistanceMeters: legDist,
         arrivalSec: arrivalSec,
+        waitedSec: waitedSec,
         departureSec: departStopSec,
-        maxArrivalSec: typeof stop.maxArrivalSec === "number" ? stop.maxArrivalSec : null,
+        minArrivalSec: hasValidNumber(stop.minArrivalSec) ? stop.minArrivalSec : null,
+        maxArrivalSec: hasValidNumber(stop.maxArrivalSec) ? stop.maxArrivalSec : null,
         slackSec: slackSec,
         onTime: onTime
       });
@@ -510,8 +494,10 @@
           legDurationSec: null,
           legDistanceMeters: null,
           arrivalSec: null,
+          waitedSec: 0,
           departureSec: null,
-          maxArrivalSec: typeof end.maxArrivalSec === "number" ? end.maxArrivalSec : null,
+          minArrivalSec: null,
+          maxArrivalSec: hasValidNumber(end.maxArrivalSec) ? end.maxArrivalSec : null,
           slackSec: null,
           onTime: false,
           unreachable: true
@@ -523,7 +509,7 @@
 
         let endSlack = null;
         let endOnTime = true;
-        if (typeof end.maxArrivalSec === "number" && !Number.isNaN(end.maxArrivalSec)) {
+        if (hasValidNumber(end.maxArrivalSec)) {
           endSlack = end.maxArrivalSec - endArrival;
           if (endArrival > end.maxArrivalSec) {
             endOnTime = false;
@@ -540,8 +526,10 @@
           legDurationSec: legEndSec,
           legDistanceMeters: legEndDist,
           arrivalSec: endArrival,
-          departureSec: endArrival + (Number(end.dwellSec) || 0),
-          maxArrivalSec: typeof end.maxArrivalSec === "number" ? end.maxArrivalSec : null,
+          waitedSec: 0,
+          departureSec: endArrival,
+          minArrivalSec: null,
+          maxArrivalSec: hasValidNumber(end.maxArrivalSec) ? end.maxArrivalSec : null,
           slackSec: endSlack,
           onTime: endOnTime
         });
@@ -557,16 +545,11 @@
     };
   }
 
-  /**
-   * Cerca l'ordine che minimizza le violazioni (ritardi e precedenze) quando nessun percorso è 100% fattibile.
-   */
   function findLeastViolatingOrder(start, end, stops, durations, distances, departureSec, predecessorMap) {
-    // Ordine topologico approssimato + scadenza
     const ordered = topologicalSortWithFallback(stops, predecessorMap);
     let bestEval = evaluateSchedule(start, end, ordered, durations, distances, departureSec);
     let bestPenalty = computePenalty(bestEval, stops, predecessorMap);
 
-    // Piccola ricerca locale per ridurre ulteriormente la penalità
     const current = ordered.slice();
     for (let i = 0; i < current.length - 1; i++) {
       for (let j = i + 1; j < current.length; j++) {
@@ -595,8 +578,11 @@
 
   function topologicalSortWithFallback(stops, predecessorMap) {
     const remaining = stops.slice().sort(function (a, b) {
-      const da = typeof a.maxArrivalSec === "number" ? a.maxArrivalSec : Infinity;
-      const db = typeof b.maxArrivalSec === "number" ? b.maxArrivalSec : Infinity;
+      const minA = hasValidNumber(a.minArrivalSec) ? a.minArrivalSec : -Infinity;
+      const minB = hasValidNumber(b.minArrivalSec) ? b.minArrivalSec : -Infinity;
+      if (minA !== minB) return minA - minB;
+      const da = hasValidNumber(a.maxArrivalSec) ? a.maxArrivalSec : Infinity;
+      const db = hasValidNumber(b.maxArrivalSec) ? b.maxArrivalSec : Infinity;
       return da - db;
     });
     const result = [];
@@ -617,7 +603,6 @@
         }
       }
       if (pickedIdx === -1) {
-        // Rompe eventuale ciclo prendendo il primo elemento rimasto
         pickedIdx = 0;
       }
       const item = remaining.splice(pickedIdx, 1)[0];
@@ -636,7 +621,7 @@
 
     evalResult.items.forEach(function (it) {
       if (it.unreachable) penalty += 1e7;
-      if (typeof it.slackSec === "number" && it.slackSec < 0) {
+      if (hasValidNumber(it.slackSec) && it.slackSec < 0) {
         penalty += Math.abs(it.slackSec) * 10;
       }
     });
@@ -655,9 +640,6 @@
     return penalty;
   }
 
-  /**
-   * Genera messaggi leggibili sui vincoli che non risultano compatibili.
-   */
   function diagnoseOrderViolations(orderedStops, start, end, durations, departureSec, predecessorMap) {
     const messages = [];
     const posMap = new Map();
@@ -683,9 +665,14 @@
     const ev = evaluateSchedule(start, end, orderedStops, durations, [], departureSec);
     ev.items.forEach(function (it) {
       if (it.role === "start") return;
-      if (it.unreachable) {
+      if (hasValidNumber(it.minArrivalSec) && hasValidNumber(it.maxArrivalSec) && it.minArrivalSec > it.maxArrivalSec) {
+        messages.push(
+          "Finestra impossibile su '" + it.name + "': 'dopo le' (" +
+          formatSecToHHMM(it.minArrivalSec) + ") supera 'entro le' (" + formatSecToHHMM(it.maxArrivalSec) + ")."
+        );
+      } else if (it.unreachable) {
         messages.push("Tratta non calcolata o non raggiungibile per '" + it.name + "'.");
-      } else if (typeof it.slackSec === "number" && it.slackSec < 0) {
+      } else if (hasValidNumber(it.slackSec) && it.slackSec < 0) {
         messages.push(
           "Ritardo stimato su '" + it.name + "': arrivo " + formatSecToHHMM(it.arrivalSec) +
           " contro limite " + formatSecToHHMM(it.maxArrivalSec) +
@@ -697,14 +684,11 @@
     return messages;
   }
 
-  /**
-   * Costruisce uno o più link Google Maps (spezzando a blocchi di max 8 tappe intermedie per URL).
-   */
   function buildGoogleMapsUrls(start, orderedStops, end) {
     const allStops = orderedStops.slice();
     if (!allStops.length && !end) return [];
 
-    const CHUNK_WAYPOINTS = 8; // Margine sicuro sotto il limite pratico dei waypoint nell'URL Maps
+    const CHUNK_WAYPOINTS = 8;
     const urls = [];
 
     if (allStops.length <= CHUNK_WAYPOINTS) {
@@ -714,7 +698,6 @@
       return urls;
     }
 
-    // Spezza i waypoint intermedi in più link collegati
     let currentOrigin = start;
     for (let i = 0; i < allStops.length; i += CHUNK_WAYPOINTS) {
       const chunk = allStops.slice(i, i + CHUNK_WAYPOINTS);
